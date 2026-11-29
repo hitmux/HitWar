@@ -353,3 +353,39 @@ describe('GameRoom room protocol wiring', () => {
     expect(setMetadata).toHaveBeenLastCalledWith(expect.objectContaining({ isPlaying: false }));
   });
 });
+
+describe('incremental StateView membership', () => {
+  it('only changes membership for visibility, ownership, addition and removal changes', () => {
+    const { room } = createRoomHarness();
+    room.onCreate({ mapSize: 'small' });
+    const alice = createClient('alice-session');
+    const bob = createClient('bob-session');
+    room.onJoin(alice, { playerName: 'Alice' });
+    room.onJoin(bob, { playerName: 'Bob' });
+    room.clients.push(alice, bob);
+    const base = Array.from(room.state.buildings.values()).find(b => b.ownerId === 'bob-session')!;
+    const visible = new Set<string>();
+    const filter = vi.spyOn((room as any).visionSystem, 'isFilterCached')
+      .mockImplementation((playerId: unknown, id: unknown) => playerId === 'alice-session' && visible.has(String(id)));
+    const sync = (changed?: Set<string>) => (room as any).syncClientViews(changed);
+    sync();
+    expect(alice.view!.has(base)).toBe(false);
+    expect(bob.view!.has(base)).toBe(true);
+    filter.mockClear();
+    sync(new Set());
+    expect(filter).not.toHaveBeenCalled();
+    visible.add(base.id);
+    sync(new Set([base.id]));
+    expect(alice.view!.has(base)).toBe(true);
+    visible.clear();
+    sync(new Set([base.id]));
+    expect(alice.view!.has(base)).toBe(false);
+    base.ownerId = 'alice-session';
+    sync(new Set());
+    expect(alice.view!.has(base)).toBe(true);
+    expect(bob.view!.has(base)).toBe(false);
+    room.state.buildings.delete(base.id);
+    sync(new Set());
+    expect(alice.view!.has(base)).toBe(false);
+  });
+});

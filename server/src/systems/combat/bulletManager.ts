@@ -14,6 +14,7 @@ import { sweepCollides, sweepCollidesRelative, collides } from '../../shared/mat
 import { normalize, sub, distSq } from '../../shared/math/vector.js';
 import { isEnemy } from '../../shared/types/ownership.js';
 import type { SpatialHashGrid, SpatialEntity } from '../spatial/spatialHashGrid.js';
+import { SpatialIndex } from '../../../../shared/math/spatialIndex.js';
 import type { BulletCreationData } from './towerAttack.js';
 
 /**
@@ -94,6 +95,8 @@ export class BulletManager {
   // Active bullets
   private bullets: Map<string, BulletState> = new Map();
   private nextBulletId: number = 0;
+  private readonly bulletGrid = new SpatialIndex<BulletState, BulletState>(128, b => b.position, b => b.radius, b => b);
+  private readonly bulletOrder = new WeakMap<BulletState, number>();
 
   // Bullets to remove this tick
   private toRemove: Set<string> = new Set();
@@ -146,6 +149,8 @@ export class BulletManager {
     bullet.targetsTowers = data.targetsTowers ?? false;
 
     this.bullets.set(bullet.id, bullet);
+    this.bulletOrder.set(bullet, this.nextBulletId - 1);
+    this.bulletGrid.insert(bullet);
     return bullet;
   }
 
@@ -201,6 +206,7 @@ export class BulletManager {
 
       // Apply velocity
       bullet.setPosition(bullet.position.x + bullet.velocity.x, bullet.position.y + bullet.velocity.y);
+      this.bulletGrid.update(bullet);
 
       // Check range
       if (bullet.isOutOfRange()) {
@@ -234,6 +240,7 @@ export class BulletManager {
         if (bullet.isPenetrating && bullet.penetrationCount > 0) {
           bullet.penetrationCount--;
           bullet.radius *= 0.9; // Shrink after penetration
+          this.bulletGrid.update(bullet);
           if (bullet.radius <= 0 || bullet.penetrationCount <= 0) {
             this.toRemove.add(bullet.id);
           }
@@ -531,6 +538,8 @@ export class BulletManager {
     const removed: string[] = [];
 
     for (const id of this.toRemove) {
+      const bullet = this.bullets.get(id);
+      if (bullet) this.bulletGrid.remove(bullet);
       this.bullets.delete(id);
       removed.push(id);
     }
@@ -546,6 +555,17 @@ export class BulletManager {
     return Array.from(this.bullets.values());
   }
 
+  /** Local broad-phase candidates, in the original firing order. */
+  getActiveBulletsInRange(x: number, y: number, radius: number): BulletState[] {
+    const bullets = this.bulletGrid.queryRange(x, y, radius);
+    if (bullets.length > 1) bullets.sort((a, b) => this.bulletOrder.get(a)! - this.bulletOrder.get(b)!);
+    return bullets;
+  }
+
+  updateBulletSpatial(bullet: BulletState): void {
+    if (this.bullets.get(bullet.id) === bullet) this.bulletGrid.update(bullet);
+  }
+
   /**
    * Get bullet by ID
    */
@@ -558,6 +578,8 @@ export class BulletManager {
    */
   removeBullet(id: string): boolean {
     this.toRemove.add(id);
+    const bullet = this.bullets.get(id);
+    if (bullet) this.bulletGrid.remove(bullet);
     return this.bullets.delete(id);
   }
 
@@ -566,6 +588,7 @@ export class BulletManager {
    */
   clear(): void {
     this.bullets.clear();
+    this.bulletGrid.clear();
     this.toRemove.clear();
   }
 

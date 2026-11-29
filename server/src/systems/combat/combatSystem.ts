@@ -176,6 +176,14 @@ export class CombatSystem {
     return this.bulletMgr.getActiveBullets();
   }
 
+  getActiveBulletsInRange(x: number, y: number, radius: number): BulletState[] {
+    return this.bulletMgr.getActiveBulletsInRange(x, y, radius);
+  }
+
+  updateBulletSpatial(bullet: BulletState): void {
+    this.bulletMgr.updateBulletSpatial(bullet);
+  }
+
   removeBullet(bulletId: string): boolean {
     return this.bulletMgr.removeBullet(bulletId);
   }
@@ -433,9 +441,13 @@ export class CombatSystem {
           state: building,
         };
         this.buildingEntities.set(building.id, entity);
-        this.buildingGrid.insert(entity);
+      } else {
+        entity.position = building.position;
+        entity.radius = building.radius;
+        entity.state = building;
       }
-      // Buildings don't move, so no need to update position in grid
+      // Gravity abilities can move structures; unchanged bounds are a fast path.
+      this.buildingGrid.update(entity);
     });
   }
 

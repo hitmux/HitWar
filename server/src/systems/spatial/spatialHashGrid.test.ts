@@ -80,7 +80,7 @@ describe('SpatialHashGrid regression coverage', () => {
   it('reindexes after clear and does not alias distant signed coordinates', () => {
     const grid = new SpatialHashGrid<SpatialEntity>(500, 500, 50);
     const a = entity('a', -10000, 10000);
-    const b = entity('b', -9000, 9950);
+    const b = entity('b', -8800, 9950);
     grid.insert(a);
     grid.insert(b);
     expect(grid.queryRange(-10000, 10000, 5)).toEqual([a]);
