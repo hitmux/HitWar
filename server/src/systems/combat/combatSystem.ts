@@ -414,6 +414,7 @@ export class CombatSystem {
       } else {
         entity.position = monster.position;
         entity.radius = monster.radius;
+        entity.state = monster;
         entity.prevX = monster.prevX;
         entity.prevY = monster.prevY;
       }

@@ -542,6 +542,11 @@ export class GameRoom extends Room {
       playerId: client.sessionId,
     });
 
+    // Reused views may have missed visibility changes while disconnected.
+    // Refresh immediately and mark the reconnecting view for the next tick too.
+    this.syncClientViews();
+    if (client.view) this.initializedViews.delete(client.view);
+
     // Resume game if was paused for this player
     if (this.state.phase === GamePhase.PAUSED) {
       this.resumeGame();
@@ -1024,6 +1029,8 @@ export class GameRoom extends Room {
     monster.targetPlayerId = targetPlayerId;
     monster.monsterType = monsterType;
     monster.setPosition(position.x, position.y);
+    monster.prevX = position.x;
+    monster.prevY = position.y;
     monster.hp = hpOverride ?? config.stats.baseHp;
     monster.maxHp = monster.hp;
     monster.radius = config.stats.radius;

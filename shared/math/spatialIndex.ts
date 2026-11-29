@@ -62,6 +62,11 @@ export class SpatialIndex<T, K> {
     e.maxY = maxY;
   }
 
+  /** Visit each indexed item exactly once, independently of its cell count. */
+  forEach(visit: (item: T) => void): void {
+    for (const entry of this.entries.values()) visit(entry.item);
+  }
+
   updateAll(items: Iterable<T>): void {
     for (const item of items) this.update(item);
   }

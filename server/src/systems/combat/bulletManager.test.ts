@@ -299,3 +299,32 @@ describe('local bullet broad phase', () => {
     expect(manager.getActiveBulletsInRange(440, 10, 5)).toEqual([]);
   });
 });
+
+describe('complete swept projectile broad phase', () => {
+  it('hits a monster along a long projectile path, far from the endpoint', () => {
+    const manager = new BulletManager();
+    const enemy = makeMonster('along-path', 'p2', 150, 0);
+    manager.createBullet(bulletData({ vx: 600, maxRange: 1000 }), 'tower1', 'p1');
+    manager.updatePositions(monsterMap([enemy]));
+    expect(manager.processCollisions(monsterGrid([enemy]))[0]?.targetId).toBe(enemy.id);
+  });
+
+  it('hits a moving monster that crosses a projectile and ends outside its local cells', () => {
+    const manager = new BulletManager();
+    const enemy = makeMonster('crossing', 'p2', 500, 0);
+    enemy.prevX = -500;
+    enemy.prevY = 0;
+    manager.createBullet(bulletData({ vx: 10, maxRange: 1000 }), 'tower1', 'p1');
+    manager.updatePositions(monsterMap([enemy]));
+    expect(manager.processCollisions(monsterGrid([enemy]))[0]?.targetId).toBe(enemy.id);
+  });
+
+  it('hits the first enemy structure along a long path', () => {
+    const manager = new BulletManager();
+    const building = makeBuilding('along-path', 'p2', 150, 0);
+    const tower = makeTower('later', 'p2', 500, 0);
+    manager.createBullet(bulletData({ vx: 600, maxRange: 1000, targetsTowers: true }), 'monster1', 'p1', 'monster');
+    manager.updatePositions(monsterMap([]));
+    expect(manager.processCollisions(monsterGrid([]), buildingGrid([building]), towerGrid([tower]))[0]?.targetId).toBe(building.id);
+  });
+});

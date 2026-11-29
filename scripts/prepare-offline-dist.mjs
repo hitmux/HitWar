@@ -69,11 +69,12 @@ await stat(indexPath);
 const generatedFiles = (await walk(rootPath))
   .filter((file) => /\.(html|js|css)$/.test(file))
 const generatedSources = (await Promise.all(generatedFiles.map((file) => readFile(file, 'utf8')))).join('\n');
-const generatedJavaScript = (await Promise.all(
-  generatedFiles.filter((file) => file.endsWith('.js')).map((file) => readFile(file, 'utf8')),
-)).join('\n');
-if (/colyseus|(?:ws|wss):\/\//i.test(generatedJavaScript)) {
-  throw new Error('Offline bundle still contains multiplayer transport code');
+for (const file of generatedFiles.filter((file) => file.endsWith('.js'))) {
+  const source = await readFile(file, 'utf8');
+  const transport = /colyseus|(?:ws|wss):\/\//i.exec(source);
+  if (transport) {
+    throw new Error(`Offline bundle still contains multiplayer transport code in ${relative(rootPath, file)}: ${transport[0]}`);
+  }
 }
 if (/(?:["'`])\/(?:sound|imgs|towers|monster|icon|fonts|NOTE)(?:\/|["'`])/.test(generatedSources)) {
   throw new Error('Offline bundle still contains an absolute local asset URL');

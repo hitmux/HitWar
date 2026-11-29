@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SpatialIndex } from './spatialIndex';
+import { SpatialIndex } from './spatialIndex.js';
 
 describe('SpatialIndex randomized broad-phase equivalence', () => {
   it('matches a cell-bounds reference after insertion, movement, resize and removal', () => {

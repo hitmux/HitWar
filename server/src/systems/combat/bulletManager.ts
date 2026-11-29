@@ -80,6 +80,21 @@ interface TowerSpatialEntity extends SpatialEntity {
   state: TowerState;
 }
 
+/** Query the complete projectile path. Moving targets are indexed at their
+ * current positions, so expand by their maximum per-axis displacement. */
+function querySweptBullet<T extends SpatialEntity>(
+  bullet: BulletState, grid: SpatialHashGrid<T>, extraX = 0, extraY = 0
+): T[] {
+  const padX = bullet.radius + extraX;
+  const padY = bullet.radius + extraY;
+  return grid.queryRect(
+    Math.min(bullet.prevX, bullet.position.x) - padX,
+    Math.min(bullet.prevY, bullet.position.y) - padY,
+    Math.max(bullet.prevX, bullet.position.x) + padX,
+    Math.max(bullet.prevY, bullet.position.y) + padY
+  );
+}
+
 interface StructureCollisionCandidate {
   id: string;
   ownerId: string;
@@ -225,13 +240,25 @@ export class BulletManager {
     towerGrid?: SpatialHashGrid<TowerSpatialEntity>
   ): BulletHitResult[] {
     const results: BulletHitResult[] = [];
+    if (this.bullets.size === 0) return results;
+    // Calculate the conservative moving-target padding once per collision pass.
+    let maxMoveX = 0;
+    let maxMoveY = 0;
+    let measured = false;
 
     for (const bullet of this.bullets.values()) {
       if (this.toRemove.has(bullet.id)) continue;
 
+      if (!bullet.targetsTowers && !measured) {
+        monsterGrid.forEach(entity => {
+          maxMoveX = Math.max(maxMoveX, Math.abs(entity.position.x - (entity.prevX ?? entity.position.x)));
+          maxMoveY = Math.max(maxMoveY, Math.abs(entity.position.y - (entity.prevY ?? entity.position.y)));
+        });
+        measured = true;
+      }
       const hitResult = bullet.targetsTowers
         ? this.checkStructureCollision(bullet, buildingGrid, towerGrid)
-        : this.checkMonsterCollision(bullet, monsterGrid);
+        : this.checkMonsterCollision(bullet, monsterGrid, maxMoveX, maxMoveY);
 
       if (hitResult) {
         results.push(hitResult);
@@ -258,13 +285,11 @@ export class BulletManager {
    */
   private checkMonsterCollision(
     bullet: BulletState,
-    monsterGrid: SpatialHashGrid<MonsterSpatialEntity>
+    monsterGrid: SpatialHashGrid<MonsterSpatialEntity>,
+    maxMoveX: number,
+    maxMoveY: number
   ): BulletHitResult | null {
-    const nearbyMonsters = monsterGrid.queryRange(
-      bullet.position.x,
-      bullet.position.y,
-      bullet.radius + 100 // Buffer for sweep collision
-    );
+    const nearbyMonsters = querySweptBullet(bullet, monsterGrid, maxMoveX, maxMoveY);
 
     for (const entity of nearbyMonsters) {
       const monster = entity.state;
@@ -311,11 +336,7 @@ export class BulletManager {
     const candidates: StructureCollisionCandidate[] = [];
 
     if (buildingGrid) {
-      const nearbyBuildings = buildingGrid.queryRange(
-        bullet.position.x,
-        bullet.position.y,
-        bullet.radius + 100
-      );
+      const nearbyBuildings = querySweptBullet(bullet, buildingGrid);
 
       for (const entity of nearbyBuildings) {
         candidates.push({
@@ -329,11 +350,7 @@ export class BulletManager {
     }
 
     if (towerGrid) {
-      const nearbyTowers = towerGrid.queryRange(
-        bullet.position.x,
-        bullet.position.y,
-        bullet.radius + 100
-      );
+      const nearbyTowers = querySweptBullet(bullet, towerGrid);
 
       for (const entity of nearbyTowers) {
         candidates.push({
