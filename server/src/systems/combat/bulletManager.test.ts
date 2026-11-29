@@ -280,3 +280,22 @@ describe('BulletManager', () => {
     expect(manager.getBulletCount()).toBe(0);
   });
 });
+
+describe('local bullet broad phase', () => {
+  it('preserves firing order, tracks movement and radius changes, and removes deleted bullets', () => {
+    const manager = new BulletManager();
+    const first = manager.createBullet(bulletData({ x: 140, y: 10, vx: 300, maxRange: 1000 }), 't', 'p1');
+    const second = manager.createBullet(bulletData({ x: 10, y: 10, vx: 0, maxRange: 1000 }), 't', 'p1');
+    expect(manager.getActiveBulletsInRange(80, 10, 100)).toEqual([first, second]);
+    manager.updatePositions(monsterMap([]));
+    expect(manager.getActiveBulletsInRange(10, 10, 5)).toEqual([second]);
+    expect(manager.getActiveBulletsInRange(440, 10, 5)).toEqual([first]);
+    second.radius = 150;
+    manager.updateBulletSpatial(second);
+    expect(manager.getActiveBulletsInRange(150, 10, 5)).toContain(second);
+    manager.removeBullet(second.id);
+    expect(manager.getActiveBulletsInRange(10, 10, 5)).toEqual([]);
+    manager.clear();
+    expect(manager.getActiveBulletsInRange(440, 10, 5)).toEqual([]);
+  });
+});

@@ -362,6 +362,19 @@ describe('incremental StateView membership', () => {
     const bob = createClient('bob-session');
     room.onJoin(alice, { playerName: 'Alice' });
     room.onJoin(bob, { playerName: 'Bob' });
+    // This harness replaces Room.setState (no real encoder root), so test
+    // membership decisions with a faithful explicit-item view double.
+    function mockView() {
+      const items = new Set<unknown>();
+      return {
+        items,
+        has: (item: unknown) => items.has(item),
+        add: (item: unknown) => { items.add(item); },
+        remove: (item: unknown) => { items.delete(item); },
+      };
+    }
+    alice.view = mockView() as unknown as NonNullable<Client['view']>;
+    bob.view = mockView() as unknown as NonNullable<Client['view']>;
     room.clients.push(alice, bob);
     const base = Array.from(room.state.buildings.values()).find(b => b.ownerId === 'bob-session')!;
     const visible = new Set<string>();
