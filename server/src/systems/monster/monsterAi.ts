@@ -236,13 +236,13 @@ export function selectTargetEntity<T extends MonsterAiTargetLike>(
   targets: readonly T[],
   config: Pick<TargetSelectionConfig, 'strategy' | 'scanRadius' | 'weights'> = DEFAULT_TARGET_SELECTION_CONFIG,
 ): T | null {
-  const validTargets = targets.filter((target) => isValidEnemyTarget(monster, target, config.scanRadius));
   let bestTarget: T | null = null;
 
   switch (config.strategy) {
     case 'nearest': {
       let bestDistanceSq = Infinity;
-      for (const target of validTargets) {
+      for (const target of targets) {
+        if (!isValidEnemyTarget(monster, target, config.scanRadius)) continue;
         const currentDistanceSq = distSq(monster.position, target.position);
         if (currentDistanceSq < bestDistanceSq) {
           bestDistanceSq = currentDistanceSq;
@@ -254,7 +254,8 @@ export function selectTargetEntity<T extends MonsterAiTargetLike>(
 
     case 'weakest': {
       let lowestHp = Infinity;
-      for (const target of validTargets) {
+      for (const target of targets) {
+        if (!isValidEnemyTarget(monster, target, config.scanRadius)) continue;
         if (target.hp < lowestHp) {
           lowestHp = target.hp;
           bestTarget = target;
@@ -265,7 +266,8 @@ export function selectTargetEntity<T extends MonsterAiTargetLike>(
 
     case 'threat': {
       let bestThreat = -Infinity;
-      for (const target of validTargets) {
+      for (const target of targets) {
+        if (!isValidEnemyTarget(monster, target, config.scanRadius)) continue;
         const threat = calcTargetThreatScore(target);
         if (threat > bestThreat) {
           bestThreat = threat;
@@ -278,7 +280,8 @@ export function selectTargetEntity<T extends MonsterAiTargetLike>(
     case 'balanced':
     default: {
       let bestScore = -Infinity;
-      for (const target of validTargets) {
+      for (const target of targets) {
+        if (!isValidEnemyTarget(monster, target, config.scanRadius)) continue;
         const score = calcBalancedTargetScore(target, monster.position, config.weights);
         if (score > bestScore) {
           bestScore = score;

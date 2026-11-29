@@ -153,6 +153,8 @@ export class GameRoom extends Room {
   private buildingMeta!: BuildingMetaRegistry;
   private mineManager!: MineManager;
   private visionSystem!: VisionSystem;
+  private readonly viewEntityBuffer: Array<TowerState | MonsterState | BuildingState | MineState> = [];
+  private readonly viewVisibleBuffer = new Set<TowerState | MonsterState | BuildingState | MineState>();
 
   private neutralMonsterCount: number = 0;
   private territorySyncCounter: number = 0;
@@ -1111,14 +1113,7 @@ export class GameRoom extends Room {
         velocity: monster.velocity,
         liveTime: runtime.liveTime,
       },
-      structureTargets.map((target) => ({
-        ownerId: target.ownerId,
-        position: target.position,
-        hp: target.hp,
-        maxHp: target.maxHp,
-        damage: target.damage,
-        clock: target.clock,
-      })),
+      structureTargets,
       {
         strategy: runtime.config.abilities.targetSelection.strategy,
         scanRadius: runtime.config.abilities.targetSelection.scanRadius,
@@ -1817,16 +1812,17 @@ export class GameRoom extends Room {
    * Own entities are always visible; other entities use the cached vision map.
    */
   private syncClientViews(): void {
-    const entities = [
-      ...this.state.towers.values(),
-      ...this.state.monsters.values(),
-      ...this.state.buildings.values(),
-      ...this.state.mines.values(),
-    ];
+    const entities = this.viewEntityBuffer;
+    entities.length = 0;
+    for (const entity of this.state.towers.values()) entities.push(entity);
+    for (const entity of this.state.monsters.values()) entities.push(entity);
+    for (const entity of this.state.buildings.values()) entities.push(entity);
+    for (const entity of this.state.mines.values()) entities.push(entity);
 
     for (const client of this.clients) {
       const view = client.view ?? (client.view = new StateView(true));
-      const visible = new Set<typeof entities[number]>();
+      const visible = this.viewVisibleBuffer;
+      visible.clear();
 
       for (const entity of entities) {
         if (
@@ -1849,6 +1845,8 @@ export class GameRoom extends Room {
         }
       }
     }
+    this.viewVisibleBuffer.clear();
+    entities.length = 0;
   }
 
   /**

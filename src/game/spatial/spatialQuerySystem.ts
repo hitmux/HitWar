@@ -188,8 +188,12 @@ export class SpatialQuerySystem {
     /**
      * Apply incremental spatial grid updates with periodic full calibration
      */
-    private _syncSpatialGrids(monsters: Set<SpatialGridObject>, bullets: Set<SpatialGridObject>): void {
-        const needFullSync = this._gridFullSyncCountdown <= 0;
+    syncMovingEntities(monsters: Set<SpatialGridObject>, bullets: Set<SpatialGridObject>): void {
+        this._syncSpatialGrids(monsters, bullets, false);
+    }
+
+    private _syncSpatialGrids(monsters: Set<SpatialGridObject>, bullets: Set<SpatialGridObject>, calibrate = true): void {
+        const needFullSync = calibrate && this._gridFullSyncCountdown <= 0;
 
         if (this.monsterGrid) {
             if (needFullSync) {
@@ -221,10 +225,9 @@ export class SpatialQuerySystem {
         this._dirtyMonsters.clear();
         this._dirtyBullets.clear();
 
-        if (needFullSync) {
-            this._gridFullSyncCountdown = this._gridFullSyncInterval;
-        } else {
-            this._gridFullSyncCountdown--;
+        if (calibrate) {
+            if (needFullSync) this._gridFullSyncCountdown = this._gridFullSyncInterval;
+            else this._gridFullSyncCountdown--;
         }
     }
 }

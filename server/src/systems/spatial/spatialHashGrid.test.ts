@@ -75,3 +75,33 @@ describe('SpatialHashGrid', () => {
     expect(grid.queryRange(310, 300, 30).map((item) => item.id).sort()).toEqual(['a', 'b']);
   });
 });
+
+describe('SpatialHashGrid regression coverage', () => {
+  it('reindexes after clear and does not alias distant signed coordinates', () => {
+    const grid = new SpatialHashGrid<SpatialEntity>(500, 500, 50);
+    const a = entity('a', -10000, 10000);
+    const b = entity('b', -9000, 9950);
+    grid.insert(a);
+    grid.insert(b);
+    expect(grid.queryRange(-10000, 10000, 5)).toEqual([a]);
+    grid.clear();
+    grid.update(a);
+    expect(grid.queryRange(-10000, 10000, 5)).toEqual([a]);
+  });
+
+  it('updates a large entity and replaces an existing ID without ghost entries', () => {
+    const grid = new SpatialHashGrid<SpatialEntity>(500, 500, 50);
+    const a = entity('a', 25, 25, 70);
+    const replacement = entity('a', 900, 900, 100);
+    grid.insert(a);
+    grid.insert(replacement);
+    grid.remove(a);
+    expect(grid.queryRange(25, 25, 100)).toEqual([]);
+    expect(grid.queryRange(900, 900, 200)).toEqual([replacement]);
+    replacement.radius = 10;
+    grid.update(replacement);
+    expect(grid.queryRange(805, 805, 5)).toEqual([]);
+    grid.remove(replacement);
+    expect(grid.queryRange(900, 900, 200)).toEqual([]);
+  });
+});
