@@ -2,6 +2,8 @@
  * NoteManager - Handles note loading and read status tracking
  */
 
+import { resolveAssetUrl } from '../../core/assetUrl';
+
 export interface Note {
     id: string;
     title: string;
@@ -18,7 +20,7 @@ export class NoteManager {
      */
     static async loadNotes(): Promise<Note[]> {
         try {
-            let response = await fetch("/NOTE/notes.json");
+            let response = await fetch(resolveAssetUrl("/NOTE/notes.json"));
             let data = await response.json();
             this.notes = data.notes || [];
             this.loaded = true;
@@ -36,7 +38,7 @@ export class NoteManager {
      */
     static async loadNoteContent(filename: string): Promise<string> {
         try {
-            let response = await fetch(`NOTE/${filename}`);
+            let response = await fetch(resolveAssetUrl(`/NOTE/${filename}`));
             let content = await response.text();
             return content.trim();
         } catch (error) {

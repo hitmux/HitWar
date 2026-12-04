@@ -3,6 +3,8 @@
  * Supports immediate mute on pause and audio pooling
  */
 
+import { resolveAssetUrl } from '../../core/assetUrl';
+
 export class SoundManager {
     static playingAudios: Set<HTMLAudioElement> = new Set();  // Currently playing audio set
     static isPaused: boolean = false;  // Global pause state
@@ -13,11 +15,12 @@ export class SoundManager {
      * Get or create an audio object from pool
      */
     static getFromPool(src: string): HTMLAudioElement {
-        if (!SoundManager.audioPool.has(src)) {
-            SoundManager.audioPool.set(src, []);
+        const resolvedSrc = resolveAssetUrl(src);
+        if (!SoundManager.audioPool.has(resolvedSrc)) {
+            SoundManager.audioPool.set(resolvedSrc, []);
         }
 
-        const pool = SoundManager.audioPool.get(src)!;
+        const pool = SoundManager.audioPool.get(resolvedSrc)!;
 
         // Find an idle audio object
         for (const audio of pool) {
@@ -28,7 +31,7 @@ export class SoundManager {
 
         // Create new if pool not full
         if (pool.length < SoundManager.poolSize) {
-            const audio = new Audio(src);
+            const audio = new Audio(resolvedSrc);
             audio.addEventListener('ended', () => {
                 audio.currentTime = 0;
                 SoundManager.playingAudios.delete(audio);

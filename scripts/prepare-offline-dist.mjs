@@ -1,12 +1,13 @@
 import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
+import { removePublicAsset } from './publicAssetHashPlugin.mjs';
 
 const root = new URL('../dist-offline/', import.meta.url);
 const rootPath = root.pathname;
 
 async function removeIfPresent(path) {
   try {
-    await rm(new URL(path, root), { recursive: true, force: true });
+    await removePublicAsset(rootPath, path);
   } catch (error) {
     throw new Error(`Unable to remove ${path}: ${error.message}`);
   }
@@ -41,7 +42,7 @@ for (const file of await walk(rootPath)) {
 // The source predates Vite's relative base support and contains a few public
 // asset URLs beginning with '/'. Rewrite only known local asset roots so the
 // ZIP works under any static server path.
-const localRoots = '(?:sound|imgs|towers|monster|icon|fonts|NOTE|favicon\\.ico)';
+const localRoots = '(?:sound|imgs|towers|monster|icon|fonts|NOTE|favicon(?:-[0-9a-f]+)?\\.ico)';
 const rootUrl = new RegExp("([\\\"'`(])\\/" + `(${localRoots})`, 'g');
 
 for (const file of await walk(rootPath)) {
