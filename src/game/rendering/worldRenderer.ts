@@ -261,12 +261,13 @@ export class WorldRenderer {
             }
         }
 
-        const viewQuery = this._getViewQueryCircle();
+        const [left, top, right, bottom] = this._visibleBounds;
+        const padding = this._viewQueryPadding;
         const monsterCandidates = this._context.monsterGrid
-            ? (this._context.monsterGrid.queryRange(viewQuery.cx, viewQuery.cy, viewQuery.radius) as MonsterLike[])
+            ? (this._context.monsterGrid.queryRect(left - padding, top - padding, right + padding, bottom + padding) as MonsterLike[])
             : this._syncMonsterRenderListFromSet();
         const bulletCandidates = this._context.bulletGrid
-            ? (this._context.bulletGrid.queryRange(viewQuery.cx, viewQuery.cy, viewQuery.radius) as BulletLike[])
+            ? (this._context.bulletGrid.queryRect(left - padding, top - padding, right + padding, bottom + padding) as BulletLike[])
             : this._syncBulletRenderListFromSet();
         this._bulletRenderList = bulletCandidates;
 
@@ -378,16 +379,6 @@ export class WorldRenderer {
                objBottom >= top && objTop <= bottom;
     }
 
-    private _getViewQueryCircle(): { cx: number; cy: number; radius: number } {
-        const { camera, viewWidth, viewHeight } = this._context;
-        const viewWorldWidth = viewWidth / camera.zoom;
-        const viewWorldHeight = viewHeight / camera.zoom;
-        const cx = camera.x + viewWorldWidth / 2;
-        const cy = camera.y + viewWorldHeight / 2;
-        const radius = Math.hypot(viewWorldWidth, viewWorldHeight) * 0.5 + this._viewQueryPadding;
-        return { cx, cy, radius };
-    }
-
     private _syncMonsterRenderListFromSet(): MonsterLike[] {
         if (this._context.syncMonsterRenderListFromSet) {
             return this._context.syncMonsterRenderListFromSet();
@@ -424,6 +415,8 @@ export class WorldRenderer {
             }
         }
         this._styleGroupKeysUsed.clear();
+        // Bound retained style arrays across frames (e.g. changing colors/HP).
+        if (this._styleGroupCache.size > 512) this._styleGroupCache.clear();
     }
 
 
@@ -568,8 +561,9 @@ export class WorldRenderer {
      * Batch render entities with the same style to reduce Canvas API calls
      */
     private _renderEntitiesBatch(ctx: CanvasRenderingContext2D): void {
-        for (const groupEntities of this._styleGroupCache.values()) {
-            if (groupEntities.length === 0) continue;
+        for (const key of this._styleGroupKeysUsed) {
+            const groupEntities = this._styleGroupCache.get(key);
+            if (!groupEntities?.length) continue;
 
             const firstCircle = this._getBodyCircleCached(groupEntities[0]);
             if (!firstCircle) {
@@ -599,6 +593,9 @@ export class WorldRenderer {
      * Render additional components for monsters (HP bars, text) after batch circle rendering
      */
     private _renderMonsterAdditionalComponents(monster: any, ctx: CanvasRenderingContext2D): void {
+        const screenDiameter = monster.r * 2 * this._context.camera.zoom;
+        // Keep the base circle at every zoom, but skip subpixel detail.
+        if (screenDiameter < 4) return;
         // Render monster sprite image (overlays the batch-rendered circle)
         const MONSTERS_IMG = getMonstersImg();
         if (MONSTERS_IMG && MONSTERS_IMG.complete && MONSTERS_IMG.naturalWidth > 0) {
@@ -623,7 +620,7 @@ export class WorldRenderer {
         }
 
         // Render HP bar using unified StatusBar
-        if (monster.maxHp > 0 && !monster.isDead()) {
+        if (screenDiameter >= 8 && monster.maxHp > 0 && !monster.isDead()) {
             const barH = monster.hpBarHeight;
             const barX = monster.pos.x - monster.r;
             const barY = monster.pos.y - monster.r + BAR_OFFSET.HP_TOP * barH;
@@ -639,13 +636,14 @@ export class WorldRenderer {
                 height: barH,
                 fillRate: hpRate,
                 fillColor: monster.hpColor,
-                showText: true,
+                showText: screenDiameter >= 24,
                 textValue: monster.hp,
                 cache: cache
             });
         }
 
-        // Render monster name below the body
+        // Names are unreadable at very small projected sizes.
+        if (screenDiameter < 24) return;
         ctx.fillStyle = "black";
         ctx.font = "12px Microsoft YaHei";
         ctx.textAlign = "center";

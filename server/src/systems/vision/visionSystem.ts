@@ -46,7 +46,9 @@ export class VisionSystem {
         const map = this._maps.get(oldId);
         if (map) {
             this._maps.delete(oldId);
-            this._maps.set(newId, map);
+            // The old map is bound to the old owner ID. Rebuild under the new
+            // identity; until recalculation the conservative result is hidden.
+            this._maps.set(newId, new VisibilityMap(newId));
             this._dirty = true;
         }
     }

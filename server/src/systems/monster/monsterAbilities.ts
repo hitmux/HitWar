@@ -171,7 +171,10 @@ function isInsideEffectRadius(origin: Vec2, effectRadius: number, target: Circle
 /**
  * Read the ability subset from the shared monster definition.
  */
+const abilitySetCache = new Map<string, MonsterAbilitySet | undefined>();
+
 export function getMonsterAbilitySet(monsterType: string): MonsterAbilitySet | undefined {
+  if (abilitySetCache.has(monsterType)) return abilitySetCache.get(monsterType);
   const params = getDefinition(monsterType)?.params;
   if (!params) {
     return undefined;
@@ -186,7 +189,9 @@ export function getMonsterAbilitySet(monsterType: string): MonsterAbilitySet | u
     summon: getOptionalAbility<SummonParams>(params, 'summon'),
   };
 
-  return Object.values(abilitySet).some((value) => value !== undefined) ? abilitySet : undefined;
+  const result = Object.values(abilitySet).some((value) => value !== undefined) ? abilitySet : undefined;
+  abilitySetCache.set(monsterType, result);
+  return result;
 }
 
 /**

@@ -119,3 +119,18 @@ describe('processMonsterMelee', () => {
     expect(processMonsterMelee(monsters, buildings)).toHaveLength(1);
   });
 });
+
+it('uses the full swept broad phase and preserves equal-distance structure priority', () => {
+  const monsters = new MapSchema<MonsterState>();
+  const attacker = monster('fast', 'p1', 0, 0);
+  attacker.setPosition(3000, 0);
+  attacker.runtime = { liveTime: 1 } as any;
+  monsters.set(attacker.id, attacker);
+  const buildings = new MapSchema<BuildingState>();
+  const towers = new MapSchema<TowerState>();
+  for (let i = 0; i < 64; i++) buildings.set('far' + i, building('far' + i, 'p2', i * 50, 1000));
+  buildings.set('first', building('first', 'p2', 100, 0));
+  towers.set('second', tower('second', 'p2', 100, 0));
+  buildings.set('later', building('later', 'p2', 2500, 0));
+  expect(processMonsterMelee(monsters, buildings, undefined, towers)[0]?.buildingId).toBe('first');
+});

@@ -91,10 +91,10 @@ export class QuadTree {
         const top = obj.pos.y - obj.r;
         const bottom = obj.pos.y + obj.r;
 
-        const inTop = top < midY;
-        const inBottom = bottom > midY;
-        const inLeft = left < midX;
-        const inRight = right > midX;
+        const inTop = top <= midY;
+        const inBottom = bottom >= midY;
+        const inLeft = left <= midX;
+        const inRight = right >= midX;
 
         if (inTop && inLeft) indices.push(0);
         if (inTop && inRight) indices.push(1);
@@ -110,9 +110,9 @@ export class QuadTree {
     insert(obj: QuadTreeObject): void {
         if (this.nodes.length > 0) {
             const indices = this.getIndices(obj);
-            for (const i of indices) {
-                this.nodes[i].insert(obj);
-            }
+            // Keep straddling objects once at their lowest common ancestor.
+            if (indices.length === 1) this.nodes[indices[0]].insert(obj);
+            else this.objects.push(obj);
             return;
         }
 
@@ -123,13 +123,13 @@ export class QuadTree {
                 this.split();
             }
 
+            let retained = 0;
             for (const o of this.objects) {
                 const indices = this.getIndices(o);
-                for (const i of indices) {
-                    this.nodes[i].insert(o);
-                }
+                if (indices.length === 1) this.nodes[indices[0]].insert(o);
+                else this.objects[retained++] = o;
             }
-            this.objects = [];
+            this.objects.length = retained;
         }
     }
 

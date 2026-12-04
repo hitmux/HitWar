@@ -109,3 +109,18 @@ describe('QuadTree', () => {
         expect(tree.retrieve(obj('query', 10, 10, 3))).toEqual([]);
     });
 });
+
+describe('QuadTree straddling objects', () => {
+    it('keeps a boundary-spanning entity unique and includes touching boundaries', () => {
+        const tree = new QuadTree(0, 0, 100, 100, 1, 4);
+        const big = obj('big', 50, 50, 15);
+        const small = obj('small', 10, 10, 2);
+        const boundary = obj('boundary', 50, 25, 0);
+        tree.insert(big);
+        tree.insert(small);
+        tree.insert(boundary);
+        expect(tree.retrieveInRange(50, 50, 100).filter(x => x === big)).toHaveLength(1);
+        expect(tree.retrieveInRange(50, 25, 0)).toContain(boundary);
+        expect(tree.retrieveInRange(50, 25, 0)).toContain(big);
+    });
+});

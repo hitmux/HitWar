@@ -111,16 +111,21 @@ export function selectTarget(
         return null; // 无目标，使用默认destination
     }
 
+    // QuadTree queries are a broad phase. Enforce the actual center-based scan radius.
+    const scanRadiusSq = config.scanRadius * config.scanRadius;
+    const isEligibleTarget = (building: BuildingLike): boolean => {
+        if (!isEnemy(monster, building)) return false;
+        const dx = building.pos.x - monster.pos.x;
+        const dy = building.pos.y - monster.pos.y;
+        return dx * dx + dy * dy <= scanRadiusSq;
+    };
     let bestTarget: BuildingLike | null = null;
 
     switch (config.strategy) {
         case 'nearest': {
             let minDist = Infinity;
             for (const b of buildings) {
-                // Filter friendly buildings (same owner)
-                if (!isEnemy(monster, b)) {
-                    continue;
-                }
+                if (!isEligibleTarget(b)) continue;
                 const dx = b.pos.x - monster.pos.x;
                 const dy = b.pos.y - monster.pos.y;
                 const dist = dx * dx + dy * dy; // 不需要开方，只比较大小
@@ -135,10 +140,7 @@ export function selectTarget(
         case 'weakest': {
             let minHp = Infinity;
             for (const b of buildings) {
-                // Filter friendly buildings (same owner)
-                if (!isEnemy(monster, b)) {
-                    continue;
-                }
+                if (!isEligibleTarget(b)) continue;
                 if (b.hp < minHp) {
                     minHp = b.hp;
                     bestTarget = b;
@@ -150,10 +152,7 @@ export function selectTarget(
         case 'threat': {
             let maxThreat = -Infinity;
             for (const b of buildings) {
-                // Filter friendly buildings (same owner)
-                if (!isEnemy(monster, b)) {
-                    continue;
-                }
+                if (!isEligibleTarget(b)) continue;
                 const threat = calcThreatScore(b);
                 if (threat > maxThreat) {
                     maxThreat = threat;
@@ -167,10 +166,7 @@ export function selectTarget(
         default: {
             let bestScore = -Infinity;
             for (const b of buildings) {
-                // Filter friendly buildings (same owner)
-                if (!isEnemy(monster, b)) {
-                    continue;
-                }
+                if (!isEligibleTarget(b)) continue;
                 const score = calcBuildingScore(
                     b,
                     monster.pos.x,

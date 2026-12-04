@@ -14,6 +14,7 @@ import { sweepCollides, sweepCollidesRelative, collides } from '../../shared/mat
 import { normalize, sub, distSq } from '../../shared/math/vector.js';
 import { isEnemy } from '../../shared/types/ownership.js';
 import type { SpatialHashGrid, SpatialEntity } from '../spatial/spatialHashGrid.js';
+import { SpatialIndex } from '../../../../shared/math/spatialIndex.js';
 import type { BulletCreationData } from './towerAttack.js';
 
 /**
@@ -79,6 +80,21 @@ interface TowerSpatialEntity extends SpatialEntity {
   state: TowerState;
 }
 
+/** Query the complete projectile path. Moving targets are indexed at their
+ * current positions, so expand by their maximum per-axis displacement. */
+function querySweptBullet<T extends SpatialEntity>(
+  bullet: BulletState, grid: SpatialHashGrid<T>, extraX = 0, extraY = 0
+): T[] {
+  const padX = bullet.radius + extraX;
+  const padY = bullet.radius + extraY;
+  return grid.queryRect(
+    Math.min(bullet.prevX, bullet.position.x) - padX,
+    Math.min(bullet.prevY, bullet.position.y) - padY,
+    Math.max(bullet.prevX, bullet.position.x) + padX,
+    Math.max(bullet.prevY, bullet.position.y) + padY
+  );
+}
+
 interface StructureCollisionCandidate {
   id: string;
   ownerId: string;
@@ -94,6 +110,8 @@ export class BulletManager {
   // Active bullets
   private bullets: Map<string, BulletState> = new Map();
   private nextBulletId: number = 0;
+  private readonly bulletGrid = new SpatialIndex<BulletState, BulletState>(128, b => b.position, b => b.radius, b => b);
+  private readonly bulletOrder = new WeakMap<BulletState, number>();
 
   // Bullets to remove this tick
   private toRemove: Set<string> = new Set();
@@ -146,6 +164,8 @@ export class BulletManager {
     bullet.targetsTowers = data.targetsTowers ?? false;
 
     this.bullets.set(bullet.id, bullet);
+    this.bulletOrder.set(bullet, this.nextBulletId - 1);
+    this.bulletGrid.insert(bullet);
     return bullet;
   }
 
@@ -201,6 +221,7 @@ export class BulletManager {
 
       // Apply velocity
       bullet.setPosition(bullet.position.x + bullet.velocity.x, bullet.position.y + bullet.velocity.y);
+      this.bulletGrid.update(bullet);
 
       // Check range
       if (bullet.isOutOfRange()) {
@@ -219,13 +240,25 @@ export class BulletManager {
     towerGrid?: SpatialHashGrid<TowerSpatialEntity>
   ): BulletHitResult[] {
     const results: BulletHitResult[] = [];
+    if (this.bullets.size === 0) return results;
+    // Calculate the conservative moving-target padding once per collision pass.
+    let maxMoveX = 0;
+    let maxMoveY = 0;
+    let measured = false;
 
     for (const bullet of this.bullets.values()) {
       if (this.toRemove.has(bullet.id)) continue;
 
+      if (!bullet.targetsTowers && !measured) {
+        monsterGrid.forEach(entity => {
+          maxMoveX = Math.max(maxMoveX, Math.abs(entity.position.x - (entity.prevX ?? entity.position.x)));
+          maxMoveY = Math.max(maxMoveY, Math.abs(entity.position.y - (entity.prevY ?? entity.position.y)));
+        });
+        measured = true;
+      }
       const hitResult = bullet.targetsTowers
         ? this.checkStructureCollision(bullet, buildingGrid, towerGrid)
-        : this.checkMonsterCollision(bullet, monsterGrid);
+        : this.checkMonsterCollision(bullet, monsterGrid, maxMoveX, maxMoveY);
 
       if (hitResult) {
         results.push(hitResult);
@@ -234,6 +267,7 @@ export class BulletManager {
         if (bullet.isPenetrating && bullet.penetrationCount > 0) {
           bullet.penetrationCount--;
           bullet.radius *= 0.9; // Shrink after penetration
+          this.bulletGrid.update(bullet);
           if (bullet.radius <= 0 || bullet.penetrationCount <= 0) {
             this.toRemove.add(bullet.id);
           }
@@ -251,13 +285,11 @@ export class BulletManager {
    */
   private checkMonsterCollision(
     bullet: BulletState,
-    monsterGrid: SpatialHashGrid<MonsterSpatialEntity>
+    monsterGrid: SpatialHashGrid<MonsterSpatialEntity>,
+    maxMoveX: number,
+    maxMoveY: number
   ): BulletHitResult | null {
-    const nearbyMonsters = monsterGrid.queryRange(
-      bullet.position.x,
-      bullet.position.y,
-      bullet.radius + 100 // Buffer for sweep collision
-    );
+    const nearbyMonsters = querySweptBullet(bullet, monsterGrid, maxMoveX, maxMoveY);
 
     for (const entity of nearbyMonsters) {
       const monster = entity.state;
@@ -304,11 +336,7 @@ export class BulletManager {
     const candidates: StructureCollisionCandidate[] = [];
 
     if (buildingGrid) {
-      const nearbyBuildings = buildingGrid.queryRange(
-        bullet.position.x,
-        bullet.position.y,
-        bullet.radius + 100
-      );
+      const nearbyBuildings = querySweptBullet(bullet, buildingGrid);
 
       for (const entity of nearbyBuildings) {
         candidates.push({
@@ -322,11 +350,7 @@ export class BulletManager {
     }
 
     if (towerGrid) {
-      const nearbyTowers = towerGrid.queryRange(
-        bullet.position.x,
-        bullet.position.y,
-        bullet.radius + 100
-      );
+      const nearbyTowers = querySweptBullet(bullet, towerGrid);
 
       for (const entity of nearbyTowers) {
         candidates.push({
@@ -531,6 +555,8 @@ export class BulletManager {
     const removed: string[] = [];
 
     for (const id of this.toRemove) {
+      const bullet = this.bullets.get(id);
+      if (bullet) this.bulletGrid.remove(bullet);
       this.bullets.delete(id);
       removed.push(id);
     }
@@ -546,6 +572,17 @@ export class BulletManager {
     return Array.from(this.bullets.values());
   }
 
+  /** Local broad-phase candidates, in the original firing order. */
+  getActiveBulletsInRange(x: number, y: number, radius: number): BulletState[] {
+    const bullets = this.bulletGrid.queryRange(x, y, radius);
+    if (bullets.length > 1) bullets.sort((a, b) => this.bulletOrder.get(a)! - this.bulletOrder.get(b)!);
+    return bullets;
+  }
+
+  updateBulletSpatial(bullet: BulletState): void {
+    if (this.bullets.get(bullet.id) === bullet) this.bulletGrid.update(bullet);
+  }
+
   /**
    * Get bullet by ID
    */
@@ -558,6 +595,8 @@ export class BulletManager {
    */
   removeBullet(id: string): boolean {
     this.toRemove.add(id);
+    const bullet = this.bullets.get(id);
+    if (bullet) this.bulletGrid.remove(bullet);
     return this.bullets.delete(id);
   }
 
@@ -566,6 +605,7 @@ export class BulletManager {
    */
   clear(): void {
     this.bullets.clear();
+    this.bulletGrid.clear();
     this.toRemove.clear();
   }
 

@@ -59,6 +59,8 @@ export interface VisionBuilding {
 }
 
 const HYSTERESIS_MARGIN = 30;
+const RADAR_COS_THRESHOLD = Math.cos(RADAR_SWEEP_ANGLE / 2);
+const RADAR_COS_THRESHOLD_SQ = RADAR_COS_THRESHOLD * RADAR_COS_THRESHOLD;
 
 export class VisibilityMap {
     readonly playerId: string;
@@ -69,6 +71,9 @@ export class VisibilityMap {
     private _visionCircles: VisionCircle[] = [];
     private _radarSources: RadarSource[] = [];
     private _dirty = true;
+    private _radarTick = -1;
+    private _radarX = 1;
+    private _radarY = 0;
 
     constructor(playerId: string) {
         this.playerId = playerId;
@@ -208,11 +213,15 @@ export class VisibilityMap {
             const threshold = radar.radius + entityRadius + margin;
             if (distSq > threshold * threshold) continue;
 
-            // Check if entity is within the sweep sector
-            const currentAngle = (RADAR_SWEEP_SPEED * currentTick) % (Math.PI * 2);
-            const entityAngle = Math.atan2(dy, dx);
-
-            if (isInSweepSector(entityAngle, currentAngle, radar.sweepAngle)) {
+            // All radar sources share the sweep direction. Compute it once per tick.
+            if (this._radarTick !== currentTick) {
+                const currentAngle = (RADAR_SWEEP_SPEED * currentTick) % (Math.PI * 2);
+                this._radarX = Math.cos(currentAngle);
+                this._radarY = Math.sin(currentAngle);
+                this._radarTick = currentTick;
+            }
+            const projection = dx * this._radarX + dy * this._radarY;
+            if (projection >= 0 && projection * projection >= RADAR_COS_THRESHOLD_SQ * distSq) {
                 return true;
             }
         }
@@ -221,11 +230,3 @@ export class VisibilityMap {
     }
 }
 
-/**
- * Check if an angle is within a sweep sector.
- * Handles wrap-around at ±PI.
- */
-function isInSweepSector(entityAngle: number, sweepCenter: number, sweepWidth: number): boolean {
-    const cosThreshold = Math.cos(sweepWidth / 2);
-    return Math.cos(entityAngle - sweepCenter) >= cosThreshold;
-}

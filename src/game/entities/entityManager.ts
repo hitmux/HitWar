@@ -395,6 +395,9 @@ export class EntityManager {
             m.moveOnly();
         }
 
+        // Refresh moved objects before the broad phase reads their cells.
+        this._spatialSystem.syncMovingEntities(this.monsters, this.allBullets);
+
         // === 阶段2: 所有碰撞检测 ===
         // Tower 碰撞检测（子弹碰撞和攻击逻辑）
         for (const b of this.batterys) {
@@ -422,5 +425,7 @@ export class EntityManager {
         for (const e of this.effects) {
             e.goStep();
         }
+        // Collision effects can move entities again; keep render queries current.
+        this._spatialSystem.syncMovingEntities(this.monsters, this.allBullets);
     }
 }

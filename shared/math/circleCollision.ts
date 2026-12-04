@@ -66,23 +66,12 @@ export function sweepCollides(
   const lenSq = dx * dx + dy * dy;
   if (lenSq === 0) return false;
 
-  // Solve quadratic: at^2 + bt + c = 0
-  // Find closest point on segment, check if in t in [0,1] range
-  const fx = x1 - cx;
-  const fy = y1 - cy;
-  const a = lenSq;
-  const b = 2 * (fx * dx + fy * dy);
-  const c = fx * fx + fy * fy - combinedRSq;
-
-  const discriminant = b * b - 4 * a * c;
-  if (discriminant < 0) return false;
-
-  const sqrtD = Math.sqrt(discriminant);
-  const t1 = (-b - sqrtD) / (2 * a);
-  const t2 = (-b + sqrtD) / (2 * a);
-
-  // Check if any solution in [0,1] range
-  return (t1 >= 0 && t1 <= 1) || (t2 >= 0 && t2 <= 1);
+  // The endpoints were outside. Only an interior orthogonal projection
+  // can collide. Compare squared cross products to avoid sqrt and division.
+  const projection = -(dx1 * dx + dy1 * dy);
+  if (projection <= 0 || projection >= lenSq) return false;
+  const cross = dx1 * dy - dy1 * dx;
+  return cross * cross <= combinedRSq * lenSq;
 }
 
 /**

@@ -1,17 +1,16 @@
 /**
- * Monster Melee System
- * Handles monster-building and monster-mine collision (melee attacks)
- * Monster deals damage proportional to its HP on collision, then dies.
+ * Monster melee broad phase. Query the entire swept AABB, then retain the
+ * original exact collision test, closest-structure priority and mine ordering.
  */
-
 import type { MonsterState } from '../../schema/MonsterState.js';
 import type { BuildingState } from '../../schema/BuildingState.js';
 import type { MineState } from '../../schema/MineState.js';
 import type { TowerState } from '../../schema/TowerState.js';
 import type { MapSchema } from '@colyseus/schema';
-import { collides, sweepCollides } from '../../shared/math/circle.js';
+import { sweepCollides } from '../../shared/math/circle.js';
 import { isEnemy } from '../../shared/types/ownership.js';
 import { MineStateType } from '../../../../shared/config/mineMeta.js';
+import { SnapshotRangeIndex } from '../spatial/snapshotRangeIndex.js';
 
 export interface MeleeResult {
   monsterId: string;
@@ -21,119 +20,17 @@ export interface MeleeResult {
   keepAlive?: boolean;
   targetType?: 'building' | 'tower' | 'mine';
   towerId?: string;
-  /** If set, this melee hit a mine instead of a building */
   mineId?: string;
 }
 
-interface StaticCircleLike {
+interface StructureCandidate {
   id: string;
   ownerId: string;
   position: { x: number; y: number };
   radius: number;
-}
-
-interface StructureHitCandidate {
-  id: string;
   targetType: 'building' | 'tower';
 }
 
-function getMonsterSweepStart(monster: MonsterState): { x: number; y: number } {
-  if ((monster.runtime?.liveTime ?? 0) <= 0) {
-    return {
-      x: monster.position.x,
-      y: monster.position.y,
-    };
-  }
-
-  return {
-    x: monster.prevX,
-    y: monster.prevY,
-  };
-}
-
-function hitStaticTargetDuringMonsterMove(
-  monster: MonsterState,
-  target: StaticCircleLike,
-): boolean {
-  const start = getMonsterSweepStart(monster);
-  const endX = monster.position.x;
-  const endY = monster.position.y;
-
-  return (
-    sweepCollides(
-      start.x,
-      start.y,
-      endX,
-      endY,
-      monster.radius,
-      target.position.x,
-      target.position.y,
-      target.radius
-    ) ||
-    collides(
-      endX,
-      endY,
-      monster.radius,
-      target.position.x,
-      target.position.y,
-      target.radius
-    )
-  );
-}
-
-function getMonsterCollisionDamage(monster: MonsterState): number {
-  return Math.max(
-    1,
-    Math.floor(monster.runtime?.currentCollisionDamage ?? monster.hp * 0.5)
-  );
-}
-
-function findClosestStructureHit(
-  monster: MonsterState,
-  buildings: MapSchema<BuildingState>,
-  towers?: MapSchema<TowerState>
-): StructureHitCandidate | null {
-  const start = getMonsterSweepStart(monster);
-  let bestHit: StructureHitCandidate | null = null;
-  let bestDistanceSq = Infinity;
-
-  const evaluateTarget = (target: StaticCircleLike, targetType: 'building' | 'tower'): void => {
-    if (!isEnemy({ ownerId: monster.ownerId }, { ownerId: target.ownerId })) {
-      return;
-    }
-
-    if (!hitStaticTargetDuringMonsterMove(monster, target)) {
-      return;
-    }
-
-    const dx = target.position.x - start.x;
-    const dy = target.position.y - start.y;
-    const distanceSq = dx * dx + dy * dy;
-    if (distanceSq < bestDistanceSq) {
-      bestDistanceSq = distanceSq;
-      bestHit = {
-        id: target.id,
-        targetType,
-      };
-    }
-  };
-
-  buildings.forEach((building: BuildingState) => {
-    evaluateTarget(building, 'building');
-  });
-
-  towers?.forEach((tower: TowerState) => {
-    evaluateTarget(tower, 'tower');
-  });
-
-  return bestHit;
-}
-
-/**
- * Process monster-building and monster-mine melee collisions.
- * Uses sweep collision against the monster's previous/current path to reduce
- * tunneling for high-speed melee monsters while keeping the result shape stable.
- */
 export function processMonsterMelee(
   monsters: MapSchema<MonsterState>,
   buildings: MapSchema<BuildingState>,
@@ -141,54 +38,72 @@ export function processMonsterMelee(
   towers?: MapSchema<TowerState>
 ): MeleeResult[] {
   const results: MeleeResult[] = [];
+  if (monsters.size === 0) return results;
+
+  const structures: StructureCandidate[] = [];
+  buildings.forEach(building => structures.push({
+    id: building.id, ownerId: building.ownerId, position: building.position,
+    radius: building.radius, targetType: 'building',
+  }));
+  towers?.forEach(tower => structures.push({
+    id: tower.id, ownerId: tower.ownerId, position: tower.position,
+    radius: tower.radius, targetType: 'tower',
+  }));
+  const structureIndex = new SnapshotRangeIndex(structures);
+  const powerMines: MineState[] = [];
+  mines?.forEach(mine => {
+    if (mine.mineState === MineStateType.POWER_PLANT) powerMines.push(mine);
+  });
+  const mineIndex = new SnapshotRangeIndex(powerMines);
   const processed = new Set<string>();
 
-  monsters.forEach((monster: MonsterState) => {
+  monsters.forEach(monster => {
     if (processed.has(monster.id)) return;
+    const endX = monster.position.x;
+    const endY = monster.position.y;
+    const moved = (monster.runtime?.liveTime ?? 0) > 0;
+    const startX = moved ? monster.prevX : endX;
+    const startY = moved ? monster.prevY : endY;
+    const radius = monster.radius;
+    const minX = Math.min(startX, endX) - radius;
+    const minY = Math.min(startY, endY) - radius;
+    const maxX = Math.max(startX, endX) + radius;
+    const maxY = Math.max(startY, endY) + radius;
+    let best: StructureCandidate | undefined;
+    let bestDistanceSq = Infinity;
 
-    const damage = getMonsterCollisionDamage(monster);
-    const structureHit = findClosestStructureHit(monster, buildings, towers);
-    if (structureHit) {
+    for (const target of structureIndex.queryRect(minX, minY, maxX, maxY)) {
+      if (!isEnemy(monster, target)) continue;
+      if (!sweepCollides(startX, startY, endX, endY, radius, target.position.x, target.position.y, target.radius)) continue;
+      const dx = target.position.x - startX;
+      const dy = target.position.y - startY;
+      const distanceSq = dx * dx + dy * dy;
+      if (distanceSq < bestDistanceSq) {
+        best = target;
+        bestDistanceSq = distanceSq;
+      }
+    }
+
+    const damage = Math.max(1, Math.floor(monster.runtime?.currentCollisionDamage ?? monster.hp * 0.5));
+    if (best) {
       results.push({
-        monsterId: monster.id,
-        buildingId: structureHit.id,
-        damage,
-        monsterOwnerId: monster.ownerId,
-        keepAlive: monster.runtime?.keepAliveOnCollision ?? false,
-        targetType: structureHit.targetType,
-        towerId: structureHit.targetType === 'tower' ? structureHit.id : undefined,
+        monsterId: monster.id, buildingId: best.id, damage, monsterOwnerId: monster.ownerId,
+        keepAlive: monster.runtime?.keepAliveOnCollision ?? false, targetType: best.targetType,
+        towerId: best.targetType === 'tower' ? best.id : undefined,
       });
-
       processed.add(monster.id);
       return;
     }
 
-    // Check mines (only powerPlant state)
-    if (mines) {
-      mines.forEach((mine: MineState) => {
-        if (processed.has(monster.id)) return;
-        if (mine.mineState !== MineStateType.POWER_PLANT) return;
-
-        if (!isEnemy({ ownerId: monster.ownerId }, { ownerId: mine.ownerId })) {
-          return;
-        }
-
-        const hit = hitStaticTargetDuringMonsterMove(monster, mine);
-
-        if (hit) {
-          results.push({
-            monsterId: monster.id,
-            buildingId: mine.id,
-            damage,
-            monsterOwnerId: monster.ownerId,
-            keepAlive: monster.runtime?.keepAliveOnCollision ?? false,
-            targetType: 'mine',
-            mineId: mine.id,
-          });
-
-          processed.add(monster.id);
-        }
+    for (const mine of mineIndex.queryRect(minX, minY, maxX, maxY)) {
+      if (!isEnemy(monster, mine)) continue;
+      if (!sweepCollides(startX, startY, endX, endY, radius, mine.position.x, mine.position.y, mine.radius)) continue;
+      results.push({
+        monsterId: monster.id, buildingId: mine.id, damage, monsterOwnerId: monster.ownerId,
+        keepAlive: monster.runtime?.keepAliveOnCollision ?? false, targetType: 'mine', mineId: mine.id,
       });
+      processed.add(monster.id);
+      break;
     }
   });
 

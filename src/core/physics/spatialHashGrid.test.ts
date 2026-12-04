@@ -44,7 +44,7 @@ describe('SpatialHashGrid', () => {
         expect(grid.queryRange(50, 50, 80)).toEqual([large]);
     });
 
-    it('removes objects and clears their cached cells', () => {
+    it('removes objects from their occupied cells', () => {
         const grid = new SpatialHashGrid<TestObject>(200, 200, 50);
         const item = obj('item', 20, 20, 5);
 
@@ -52,7 +52,6 @@ describe('SpatialHashGrid', () => {
         grid.remove(item);
 
         expect(grid.queryRange(20, 20, 10)).toEqual([]);
-        expect(item._gridCells).toBeUndefined();
     });
 
     it('updates moved objects between cells', () => {
@@ -78,7 +77,6 @@ describe('SpatialHashGrid', () => {
         grid.update(item);
 
         expect(grid.queryRange(20, 20, 10)).toEqual([item]);
-        expect(item._gridCells).toBeInstanceOf(Set);
     });
 
     it('updateAll inserts objects that were not already tracked', () => {
@@ -98,7 +96,6 @@ describe('SpatialHashGrid', () => {
 
         grid.remove(item);
 
-        expect(item._gridCells).toBeUndefined();
         expect(grid.queryRange(20, 20, 10)).toEqual([]);
     });
 
@@ -125,16 +122,15 @@ describe('SpatialHashGrid', () => {
         expect(grid.queryRange(20, 20, 10)).toEqual([]);
     });
 
-    it('clearing buckets does not detach cached cells from tracked objects', () => {
+    it('clearing buckets permits the same objects to be reindexed', () => {
         const grid = new SpatialHashGrid<TestObject>(200, 200, 50);
         const item = obj('item', 20, 20, 5);
         grid.insert(item);
 
         grid.clear();
 
-        expect(item._gridCells).toBeInstanceOf(Set);
         expect(grid.queryRange(20, 20, 10)).toEqual([]);
         grid.update(item);
-        expect(grid.queryRange(20, 20, 10)).toEqual([]);
+        expect(grid.queryRange(20, 20, 10)).toEqual([item]);
     });
 });

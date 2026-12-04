@@ -72,7 +72,8 @@ import {
 import { scaleSpeed } from '../../../shared/constants/speedScale.js';
 import { normalize, sub } from '../shared/math/vector.js';
 import { getRequiredMonsterRuntimeConfig } from '../systems/monster/runtimeConfig.js';
-import { calcDodgeOffset, calcMovementTypeOffset, selectTargetPosition } from '../systems/monster/monsterAi.js';
+import { calcDodgeOffset, calcMovementTypeOffset, selectTargetPosition, shouldRunAiStep } from '../systems/monster/monsterAi.js';
+import { SnapshotRangeIndex } from '../systems/spatial/snapshotRangeIndex.js';
 import {
   computeBombSelfHits,
   computeBulletChangeEffects,
@@ -129,6 +130,14 @@ interface MonsterStructureTarget {
   source: TargetableStructureState;
 }
 
+type ViewEntity = TowerState | MonsterState | BuildingState | MineState;
+type TargetSelectionSnapshot = Pick<MonsterStructureTarget, 'ownerId' | 'position' | 'hp' | 'maxHp' | 'damage' | 'clock'>;
+interface AbilityRanges {
+  monsters: SnapshotRangeIndex<MonsterState>;
+  structures: SnapshotRangeIndex<TargetableStructureState>;
+  mines: SnapshotRangeIndex<MineState>;
+}
+
 export class GameRoom extends Room {
   // State type declaration
   declare state: GameState;
@@ -153,6 +162,9 @@ export class GameRoom extends Room {
   private buildingMeta!: BuildingMetaRegistry;
   private mineManager!: MineManager;
   private visionSystem!: VisionSystem;
+  private readonly viewTracking = new Map<ViewEntity, { id: string; ownerId: string | null; epoch: number }>();
+  private readonly initializedViews = new WeakMap<StateView, string>();
+  private viewEpoch = 0;
 
   private neutralMonsterCount: number = 0;
   private territorySyncCounter: number = 0;
@@ -530,6 +542,11 @@ export class GameRoom extends Room {
       playerId: client.sessionId,
     });
 
+    // Reused views may have missed visibility changes while disconnected.
+    // Refresh immediately and mark the reconnecting view for the next tick too.
+    this.syncClientViews();
+    if (client.view) this.initializedViews.delete(client.view);
+
     // Resume game if was paused for this player
     if (this.state.phase === GamePhase.PAUSED) {
       this.resumeGame();
@@ -804,6 +821,13 @@ export class GameRoom extends Room {
     const towersSnapshot = Array.from(this.state.towers.values());
     const minesSnapshot = Array.from(this.state.mines.values());
     const structureTargets = this.buildStructureTargets(buildingsSnapshot, towersSnapshot);
+    // Preserve the existing center-only scan-radius semantics, but project once per tick.
+    const selectionTargets: TargetSelectionSnapshot[] = structureTargets.map(({ ownerId, position, hp, maxHp, damage, clock }) => ({ ownerId, position, hp, maxHp, damage, clock }));
+    const abilityRanges: AbilityRanges = {
+      monsters: new SnapshotRangeIndex(monstersSnapshot, false),
+      structures: new SnapshotRangeIndex<TargetableStructureState>([...buildingsSnapshot, ...towersSnapshot], false),
+      mines: new SnapshotRangeIndex(minesSnapshot, false),
+    };
 
     for (const monster of monstersSnapshot) {
       if (!this.state.monsters.has(monster.id)) {
@@ -833,14 +857,8 @@ export class GameRoom extends Room {
         runtime.slowMultiplier = 1;
       }
 
-      this.updateMonsterTarget(monster, structureTargets);
-      this.processMonsterAbilities(
-        monster,
-        monstersSnapshot,
-        buildingsSnapshot,
-        towersSnapshot,
-        minesSnapshot
-      );
+      this.updateMonsterTarget(monster, selectionTargets);
+      this.processMonsterAbilities(monster, abilityRanges);
 
       if (!this.state.monsters.has(monster.id)) {
         continue;
@@ -857,6 +875,7 @@ export class GameRoom extends Room {
       }
 
       this.moveMonster(monster, structureTargets);
+      abilityRanges.monsters.update(monster);
     }
   }
 
@@ -968,11 +987,9 @@ export class GameRoom extends Room {
         velocity: monster.velocity,
         liveTime: runtime.liveTime,
       },
-      this.combatSystem.getActiveBullets().map((bullet) => ({
-        position: bullet.position,
-        velocity: bullet.velocity,
-        radius: bullet.radius,
-      })),
+      shouldRunAiStep(runtime.liveTime, runtime.config.abilities.dodge.reactionTicks)
+        ? this.combatSystem.getActiveBulletsInRange(monster.position.x, monster.position.y, runtime.config.abilities.dodge.detectRadius)
+        : [],
       {
         detectRadius: runtime.config.abilities.dodge.detectRadius,
         dodgeStrength: runtime.config.abilities.dodge.dodgeStrength,
@@ -1012,6 +1029,8 @@ export class GameRoom extends Room {
     monster.targetPlayerId = targetPlayerId;
     monster.monsterType = monsterType;
     monster.setPosition(position.x, position.y);
+    monster.prevX = position.x;
+    monster.prevY = position.y;
     monster.hp = hpOverride ?? config.stats.baseHp;
     monster.maxHp = monster.hp;
     monster.radius = config.stats.radius;
@@ -1097,10 +1116,11 @@ export class GameRoom extends Room {
 
   private updateMonsterTarget(
     monster: MonsterState,
-    structureTargets: MonsterStructureTarget[]
+    structureTargets: TargetSelectionSnapshot[]
   ): void {
     const runtime = monster.runtime;
-    if (!runtime || !runtime.config.abilities.targetSelection.enabled) {
+    if (!runtime || !runtime.config.abilities.targetSelection.enabled ||
+        !shouldRunAiStep(runtime.liveTime, runtime.config.abilities.targetSelection.updateIntervalTicks)) {
       return;
     }
 
@@ -1111,14 +1131,7 @@ export class GameRoom extends Room {
         velocity: monster.velocity,
         liveTime: runtime.liveTime,
       },
-      structureTargets.map((target) => ({
-        ownerId: target.ownerId,
-        position: target.position,
-        hp: target.hp,
-        maxHp: target.maxHp,
-        damage: target.damage,
-        clock: target.clock,
-      })),
+      structureTargets,
       {
         strategy: runtime.config.abilities.targetSelection.strategy,
         scanRadius: runtime.config.abilities.targetSelection.scanRadius,
@@ -1132,13 +1145,7 @@ export class GameRoom extends Room {
     }
   }
 
-  private processMonsterAbilities(
-    monster: MonsterState,
-    monstersSnapshot: MonsterState[],
-    buildingsSnapshot: BuildingState[],
-    towersSnapshot: TowerState[],
-    minesSnapshot: MineState[]
-  ): void {
+  private processMonsterAbilities(monster: MonsterState, ranges: AbilityRanges): void {
     const runtime = monster.runtime;
     if (!runtime) {
       return;
@@ -1160,7 +1167,7 @@ export class GameRoom extends Room {
           radius: monster.radius,
         },
         abilitySet.laserDefense,
-        this.combatSystem.getActiveBullets(),
+        this.combatSystem.getActiveBulletsInRange(monster.position.x, monster.position.y, abilitySet.laserDefense?.laserRadius ?? 0),
         runtime.laserCharges
       );
       runtime.laserCharges = laserStep.remainingCharges;
@@ -1188,7 +1195,7 @@ export class GameRoom extends Room {
           radius: monster.radius,
         },
         abilitySet.gain,
-        monstersSnapshot,
+        ranges.monsters.queryRange(monster.position.x, monster.position.y, abilitySet.gain?.gainRadius ?? 0),
         { maxEligibleSpeed: 7.5 }
       );
 
@@ -1204,10 +1211,7 @@ export class GameRoom extends Room {
     }
 
     if (runtime.config.abilities.gravityArea.enabled) {
-      const gravityStructures = [
-        ...buildingsSnapshot,
-        ...towersSnapshot,
-      ] as TargetableStructureState[];
+      const gravityRadius = abilitySet.gravityArea?.gAreaR ?? 0;
       const gravityResult = computeGravityAreaEffects(
         {
           id: monster.id,
@@ -1216,8 +1220,8 @@ export class GameRoom extends Room {
           radius: monster.radius,
         },
         abilitySet.gravityArea,
-        gravityStructures,
-        minesSnapshot
+        ranges.structures.queryRange(monster.position.x, monster.position.y, gravityRadius),
+        ranges.mines.queryRange(monster.position.x, monster.position.y, gravityRadius)
       );
 
       let movedStructure = false;
@@ -1225,6 +1229,7 @@ export class GameRoom extends Room {
         displacement.structure.position.x += displacement.displacement.x;
         displacement.structure.position.y += displacement.displacement.y;
         this.clampStructurePosition(displacement.structure as TargetableStructureState);
+        ranges.structures.update(displacement.structure);
         if ('isBase' in displacement.structure) {
           this.syncBasePosition(displacement.structure as BuildingState);
         }
@@ -1252,10 +1257,11 @@ export class GameRoom extends Room {
           radius: monster.radius,
         },
         abilitySet.bulletChange,
-        this.combatSystem.getActiveBullets()
+        this.combatSystem.getActiveBulletsInRange(monster.position.x, monster.position.y, abilitySet.bulletChange?.r ?? 0)
       );
       for (const effect of bulletEffects) {
         effect.bullet.radius = Math.max(0.2, effect.bullet.radius + effect.radiusDelta);
+        this.combatSystem.updateBulletSpatial(effect.bullet);
         effect.bullet.damage += effect.damageDelta;
         effect.bullet.velocity.x += effect.acceleration.x;
         effect.bullet.velocity.y += effect.acceleration.y;
@@ -1797,7 +1803,7 @@ export class GameRoom extends Room {
    * Recalculate vision for all players and update each client's StateView.
    */
   private updateVision(): void {
-    this.visionSystem.recalculate(
+    const changed = this.visionSystem.recalculate(
       this.state.currentTick,
       this.state.towers,
       this.state.monsters,
@@ -1809,45 +1815,66 @@ export class GameRoom extends Room {
     // the view membership in sync after every vision recalculation so adds,
     // removes, and visibility changes generate the appropriate per-client
     // schema patches.
-    this.syncClientViews();
+    this.syncClientViews(changed);
   }
 
   /**
    * Synchronize each client's StateView with the current fog-of-war result.
    * Own entities are always visible; other entities use the cached vision map.
    */
-  private syncClientViews(): void {
-    const entities = [
-      ...this.state.towers.values(),
-      ...this.state.monsters.values(),
-      ...this.state.buildings.values(),
-      ...this.state.mines.values(),
-    ];
-
-    for (const client of this.clients) {
+  private syncClientViews(changedIds?: ReadonlySet<string>): void {
+    const epoch = ++this.viewEpoch;
+    const sessions = this.clients.map(client => {
       const view = client.view ?? (client.view = new StateView(true));
-      const visible = new Set<typeof entities[number]>();
+      const full = changedIds === undefined || this.initializedViews.get(view) !== client.sessionId;
+      return { client, view, full };
+    });
+    const hasFullSync = sessions.some(session => session.full);
+    const collections = [this.state.towers, this.state.monsters, this.state.buildings, this.state.mines];
 
-      for (const entity of entities) {
-        if (
-          entity.ownerId === client.sessionId ||
-          this.visionSystem.isFilterCached(client.sessionId, entity.id)
-        ) {
-          visible.add(entity);
-          if (!view.has(entity)) {
-            view.add(entity);
+    for (const collection of collections) {
+      for (const entity of collection.values()) {
+        let tracked = this.viewTracking.get(entity);
+        const changed = !tracked || tracked.id !== entity.id ||
+          tracked.ownerId !== entity.ownerId || (changedIds?.has(entity.id) ?? false);
+        if (!tracked) {
+          tracked = { id: entity.id, ownerId: entity.ownerId, epoch };
+          this.viewTracking.set(entity, tracked);
+        } else {
+          tracked.id = entity.id;
+          tracked.ownerId = entity.ownerId;
+          tracked.epoch = epoch;
+        }
+        if (!changed && !hasFullSync) continue;
+        for (const { client, view, full } of sessions) {
+          if (!changed && !full) continue;
+          const visible = entity.ownerId === client.sessionId ||
+            this.visionSystem.isFilterCached(client.sessionId, entity.id);
+          if (visible) {
+            if (!view.has(entity)) view.add(entity);
+          } else if (view.has(entity)) {
+            view.remove(entity);
           }
         }
       }
+    }
 
-      // Remove objects that left the state or became hidden. StateView#items
-      // contains only the explicitly added entity objects (children added
-      // recursively by StateView are not included).
-      for (const item of [...(view.items ?? [])]) {
-        if (!visible.has(item as typeof entities[number])) {
-          view.remove(item);
-        }
+    // Remove deleted objects even when the throttled visibility map did not run.
+    for (const [entity, tracked] of this.viewTracking) {
+      if (tracked.epoch === epoch) continue;
+      for (const { view } of sessions) {
+        if (view.has(entity)) view.remove(entity);
       }
+      this.viewTracking.delete(entity);
+    }
+
+    // New/reconnected StateViews may contain old explicit memberships.
+    for (const { client, view, full } of sessions) {
+      if (!full) continue;
+      for (const item of [...(view.items ?? [])]) {
+        if (!this.viewTracking.has(item as ViewEntity)) view.remove(item);
+      }
+      this.initializedViews.set(view, client.sessionId);
     }
   }
 

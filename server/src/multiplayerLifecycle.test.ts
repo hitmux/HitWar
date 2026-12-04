@@ -4,6 +4,8 @@ import { createServer, type Server as HttpServer } from 'http';
 import type { AddressInfo } from 'net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createCannonWarApp, createCannonWarServer } from './server.js';
+import type { GameRoom } from './rooms/GameRoom.js';
+import { MonsterState } from './schema/MonsterState.js';
 import { ClientMessage, LobbyMessage, ServerMessage } from './shared/types/messages.js';
 
 function listen(httpServer: HttpServer): Promise<number> {
@@ -75,6 +77,49 @@ describe('multiplayer lifecycle integration', () => {
     await gameServer.gracefullyShutdown(false);
     await closeHttpServer(httpServer);
   });
+
+  it('encodes fog membership additions, updates, hiding and removal over real clients', async () => {
+    const aliceGame = await new ColyseusClient(endpoint).joinOrCreate('game', { playerName: 'Alice', mapSize: 'small' });
+    rooms.push(aliceGame);
+    const bobGame = await new ColyseusClient(endpoint).joinById(aliceGame.roomId, { playerName: 'Bob' });
+    rooms.push(bobGame);
+    const room = matchMaker.getLocalRoomById(aliceGame.roomId) as GameRoom;
+    const alice = room.state.players.get(aliceGame.sessionId)!;
+    const bob = room.state.players.get(bobGame.sessionId)!;
+    const monster = new MonsterState();
+    monster.id = room.state.generateEntityId('monster');
+    monster.ownerId = bobGame.sessionId;
+    monster.hp = monster.maxHp = 100;
+    monster.radius = 8;
+    monster.setPosition(bob.basePosition.x, bob.basePosition.y);
+    room.state.monsters.set(monster.id, monster);
+    const sync = (tick: number) => {
+      room.state.currentTick = tick;
+      (room as unknown as { updateVision(): void }).updateVision();
+    };
+
+    sync(0);
+    await waitFor(() => !!bobGame.state?.monsters?.has(monster.id) &&
+      !!aliceGame.state?.players?.has(bobGame.sessionId));
+    expect(aliceGame.state.monsters.has(monster.id)).toBe(false);
+
+    monster.setPosition(alice.basePosition.x, alice.basePosition.y);
+    sync(3);
+    await waitFor(() => !!aliceGame.state.monsters.has(monster.id));
+    monster.hp = 71;
+    sync(4); // throttled vision tick; existing membership still receives patches
+    await waitFor(() => aliceGame.state.monsters.get(monster.id)?.hp === 71);
+
+    monster.setPosition(bob.basePosition.x, bob.basePosition.y);
+    sync(6);
+    await waitFor(() => !aliceGame.state.monsters.has(monster.id));
+    expect(bobGame.state.monsters.has(monster.id)).toBe(true);
+
+    room.state.monsters.delete(monster.id);
+    sync(7); // deletion must propagate even on a throttled tick
+    await waitFor(() => !bobGame.state.monsters.has(monster.id));
+    expect(aliceGame.state.monsters.has(monster.id)).toBe(false);
+  }, 10000);
 
   it('starts a locked game room from two real WebSocket clients', async () => {
     const aliceClient = new ColyseusClient(endpoint);

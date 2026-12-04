@@ -2,7 +2,7 @@
  * Main menu interface
  */
 
-import { GAME_VERSION, OFFLINE_SINGLE_PLAYER } from '../state/appState';
+import { GAME_VERSION } from '../state/appState';
 import { gotoPage } from '../navigation/router';
 import { choiceInterface } from './choiceInterface';
 import { wikiInterface } from './wikiInterface';
@@ -25,7 +25,7 @@ export function mainInterface(): void {
         choiceInterface();
     });
 
-    if (OFFLINE_SINGLE_PLAYER) {
+    if (__OFFLINE_SINGLE_PLAYER__) {
         // Keep the offline distribution self-contained and make accidental
         // network entry impossible from the main menu.
         multiplayerBtn?.remove();
