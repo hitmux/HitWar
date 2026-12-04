@@ -1,6 +1,7 @@
 import { cp, mkdir, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { removePublicAsset } from "./publicAssetHashPlugin.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const source = join(root, "dist");
@@ -26,7 +27,7 @@ const removable = [
     "sound/子弹音效/球闪.mp3",
 ];
 for (const relative of removable) {
-    await rm(join(target, relative), { force: true });
+    await removePublicAsset(target, relative);
 }
 
 async function removeMaps(directory) {

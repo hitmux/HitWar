@@ -4,6 +4,7 @@
 
 import { Vector } from '../../../core/math/vector';
 import { Circle } from '../../../core/math/circle';
+import { resolveAssetUrl } from '../../../core/assetUrl';
 import { EffectText } from '../../../effects/effect';
 import { TOWER_IMG_WIDTH, TOWER_IMG_HEIGHT, TOWER_IMG_PRE_WIDTH, TOWER_IMG_PRE_HEIGHT } from '../../../towers/index';
 import { TowerRegistry } from '../../../towers/towerRegistry';
@@ -236,7 +237,7 @@ export class PanelManager {
         divLevelUpItemEle.appendChild(nameDiv);
         const imgDiv = document.createElement("div");
         imgDiv.classList.add("icon");
-        imgDiv.style.backgroundImage = "url('/towers/imgs/towers.png')";
+        imgDiv.style.backgroundImage = `url('${resolveAssetUrl("/towers/imgs/towers.png")}')`;
         imgDiv.style.backgroundSize = `${TOWER_IMG_WIDTH * ICON_RATE}px ${TOWER_IMG_HEIGHT * ICON_RATE}px`;
         imgDiv.style.width = TOWER_IMG_PRE_WIDTH * ICON_RATE + "px";
         imgDiv.style.height = TOWER_IMG_PRE_HEIGHT * ICON_RATE + "px";

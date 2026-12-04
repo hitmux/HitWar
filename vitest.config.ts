@@ -7,6 +7,7 @@ export default defineConfig({
     define: {
         __APP_VERSION__: JSON.stringify(pkg.version),
         __OFFLINE_SINGLE_PLAYER__: false,
+        __PUBLIC_ASSET_MANIFEST__: JSON.stringify({}),
     },
     resolve: {
         alias: {
@@ -16,7 +17,7 @@ export default defineConfig({
     },
     test: {
         environment: 'node',
-        include: ['src/**/*.test.ts', 'shared/**/*.test.ts'],
+        include: ['src/**/*.test.ts', 'shared/**/*.test.ts', 'scripts/**/*.test.ts'],
         exclude: ['node_modules/**', 'dist/**', 'server/**'],
     },
 });

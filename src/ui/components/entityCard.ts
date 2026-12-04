@@ -3,6 +3,8 @@
  * Renders wiki cards for towers, monsters, etc.
  */
 
+import { resolveAssetUrl } from '../../core/assetUrl';
+
 export interface EntityCardImageConfig {
     /** Sprite sheet URL */
     url: string;
@@ -70,9 +72,8 @@ export function createEntityCard(config: EntityCardConfig): HTMLDivElement {
 }
 
 /**
- * Helper to get asset URL with Vite base path
+ * Helper to get asset URL with Vite base path and content hash
  */
 export function getAssetUrl(path: string): string {
-    const base = import.meta.env.BASE_URL ?? "/";
-    return `${base}${path.replace(/^\//, "")}`;
+    return resolveAssetUrl(path);
 }

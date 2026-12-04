@@ -7,6 +7,7 @@ on:
       - ".github/workflows/android.yml"
       - "android/**"
       - "scripts/prepare-android-dist.mjs"
+      - "scripts/publicAssetHashPlugin.mjs"
       - "src/**"
       - "shared/**"
       - "public/**"

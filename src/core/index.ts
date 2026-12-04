@@ -23,3 +23,6 @@ export { PR, standardize, drawLine, drawRectStroke, drawRectFill, writeFont } fr
 
 // Registry base class
 export { BaseRegistry, type Creator, type ClassGetter } from './registry/index';
+
+// Static asset URL resolution
+export { resolveAssetUrl, normalizeAssetPath, type ResolveAssetUrlOptions } from './assetUrl';
